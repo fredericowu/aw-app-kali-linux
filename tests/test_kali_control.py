@@ -42,6 +42,32 @@ def test_flag_round_trips_through_the_file(tmp_path, monkeypatch):
     assert server._read_flag() is False
 
 
+def test_write_flag_merges_and_defaults_both_keys_false(tmp_path, monkeypatch):
+    flag_path = tmp_path / "config.json"
+    monkeypatch.setattr(server, "FLAG_PATH", str(flag_path))
+    assert server._read_flags() == {"enabled": False, "cookie_sync": False}
+
+    server._write_flag(enabled=True)
+    server._write_flag(cookie_sync=True)
+    assert server._read_flags() == {"enabled": True, "cookie_sync": True}
+
+    server._write_flag(enabled=False)  # cookie_sync left as is
+    assert server._read_flags() == {"enabled": False, "cookie_sync": True}
+
+
+def test_proxy_set_cookie_sync_only_does_not_kill_the_browser(tmp_path, monkeypatch):
+    monkeypatch.setattr(server, "FLAG_PATH", str(tmp_path / "config.json"))
+    kill = mock.Mock()
+    monkeypatch.setattr(server, "_kill_profile_chromium", kill)
+    monkeypatch.setattr(server, "_effective", lambda: None)
+    monkeypatch.setattr(server, "_proxy_probe", lambda: (False, False))
+    monkeypatch.setattr(server, "_mitm_ca_installed", lambda: False)
+
+    status = server.proxy_set(cookie_sync=True)
+    assert status["cookie_sync"] is True and status["enabled"] is False
+    kill.assert_not_called()
+
+
 def test_a_corrupt_flag_file_degrades_to_disabled_not_an_exception(tmp_path, monkeypatch):
     flag_path = tmp_path / "config.json"
     flag_path.write_text("{not json")
@@ -60,6 +86,7 @@ def test_proxy_status_shape(tmp_path, monkeypatch):
 
     assert status == {
         "enabled": False,
+        "cookie_sync": False,
         "effective": None,
         "pending_browser_restart": False,
         "proxy_reachable": True,
@@ -185,7 +212,7 @@ def test_handle_call_proxy_status():
     assert is_error is False
 
 
-def test_handle_call_proxy_set_requires_enabled():
+def test_handle_call_proxy_set_requires_a_flag():
     payload, is_error = server.handle_call("proxy_set", {})
     assert is_error is True
     assert "enabled" in payload["error"]

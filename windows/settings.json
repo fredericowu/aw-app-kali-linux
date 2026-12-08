@@ -6,7 +6,7 @@
       "widgets": [
         {
           "type": "markdown",
-          "value": "## aw-app-proxy\nRoute the Kali desktop's automation Chromium through this workspace's own aw-app-proxy, the same way aw-app-browser already does. The tool owns persisting this setting inside the Kali container itself — flipping it kills and relaunches the automation browser, picking up the new setting immediately; no restart of this container is needed."
+          "value": "## aw-app-proxy\nTwo independent switches, both off by default. They are persisted inside the Kali container itself; no restart of this container is needed. Route-through-proxy kills and relaunches the automation browser; cookie sync applies at once."
         },
         {
           "type": "toggle",
@@ -16,6 +16,17 @@
           "label": "Route Chrome through aw-app-proxy",
           "on_text": "Traffic goes via {proxy_url}. MITM CA: {mitm_ca}.",
           "off_text": "Chrome connects directly.",
+          "offline_field": "offline",
+          "offline_text": "The Kali container is off — start it below to change this setting."
+        },
+        {
+          "type": "toggle",
+          "bind": "GET /api/apps/kali-linux/leaf-tool/proxy_status",
+          "field": "cookie_sync",
+          "action": {"call": "POST /api/apps/kali-linux/leaf-tool/proxy_set"},
+          "label": "Let aw-app-proxy write cookies into Chrome",
+          "on_text": "Synced cookies are pushed into this browser (sync, clear and a 15 s restore loop). A fresh sign-in inside Kali can be overwritten by older synced cookies.",
+          "off_text": "No cookie is written into this browser by aw-app-proxy; logins made here stay.",
           "offline_field": "offline",
           "offline_text": "The Kali container is off — start it below to change this setting."
         },

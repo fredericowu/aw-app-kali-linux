@@ -43,9 +43,12 @@ TOOLS = [
     {
         "name": "proxy_set",
         "description": (
-            "Enable or disable routing the automation Chromium through "
-            "aw-app-proxy. Persists to /config/aw-proxy/config.json (survives "
-            "container restart) and, by default, kills the running "
+            "Set the two aw-app-proxy flags (both default off): `enabled` "
+            "routes the automation Chromium through aw-app-proxy (tunnel + "
+            "MITM CA); `cookie_sync` lets aw-app-proxy write cookies into it "
+            "over CDP (sync, clear, periodic restore). Pass either or both; "
+            "an omitted key is left as is. Persists to /config/aw-proxy/config.json (survives "
+            "container restart) and, when `enabled` changes, kills the running "
             "profile-matched Chromium so @playwright/mcp relaunches it with "
             "the new setting applied — no gateway reload, no container "
             "recreate."
@@ -54,9 +57,10 @@ TOOLS = [
             "type": "object",
             "properties": {
                 "enabled": {"type": "boolean"},
+                "cookie_sync": {"type": "boolean"},
                 "restart_browser": {"type": "boolean", "default": True},
             },
-            "required": ["enabled"],
+            "anyOf": [{"required": ["enabled"]}, {"required": ["cookie_sync"]}],
         },
     },
     {
@@ -71,20 +75,34 @@ TOOLS = [
 ]
 
 
-def _read_flag() -> bool:
+def _read_flags() -> dict:
+    """Both flags, each False when the file or key is missing or corrupt."""
     try:
         with open(FLAG_PATH, encoding="utf-8") as f:
             doc = json.load(f)
-        return bool(doc.get("enabled", False))
+        if not isinstance(doc, dict):
+            doc = {}
     except (OSError, ValueError):
-        return False
+        doc = {}
+    return {"enabled": doc.get("enabled") is True,
+            "cookie_sync": doc.get("cookie_sync") is True}
 
 
-def _write_flag(enabled: bool) -> None:
+def _read_flag() -> bool:
+    return _read_flags()["enabled"]
+
+
+def _write_flag(enabled: bool | None = None, cookie_sync: bool | None = None) -> None:
+    """Merge into the file: a key passed as None is left as it was."""
+    flags = _read_flags()
+    if enabled is not None:
+        flags["enabled"] = bool(enabled)
+    if cookie_sync is not None:
+        flags["cookie_sync"] = bool(cookie_sync)
     os.makedirs(os.path.dirname(FLAG_PATH), exist_ok=True)
     tmp = f"{FLAG_PATH}.tmp"
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump({"enabled": bool(enabled)}, f)
+        json.dump(flags, f)
     os.replace(tmp, FLAG_PATH)
 
 
@@ -158,11 +176,13 @@ def _mitm_ca_state(reachable: bool, mitm_capable: bool) -> str:
 
 
 def proxy_status() -> dict:
-    enabled = _read_flag()
+    flags = _read_flags()
+    enabled = flags["enabled"]
     effective = _effective()
     reachable, mitm_capable = _proxy_probe()
     return {
         "enabled": enabled,
+        "cookie_sync": flags["cookie_sync"],
         "effective": effective,
         "pending_browser_restart": effective is not None and effective != enabled,
         "proxy_reachable": reachable,
@@ -188,9 +208,12 @@ def _kill_profile_chromium() -> None:
             pass
 
 
-def proxy_set(enabled: bool, restart_browser: bool = True) -> dict:
-    _write_flag(enabled)
-    if restart_browser:
+def proxy_set(enabled: bool | None = None, restart_browser: bool = True,
+              cookie_sync: bool | None = None) -> dict:
+    previous = _read_flag()
+    _write_flag(enabled, cookie_sync)
+    # Only a tunnel/MITM change needs a relaunch; cookie_sync is read live.
+    if restart_browser and enabled is not None and bool(enabled) != previous:
         _kill_profile_chromium()
     return proxy_status()
 
@@ -202,10 +225,13 @@ def handle_call(name: str, arguments: dict) -> tuple[dict, bool]:
         if name == "proxy_status":
             return proxy_status(), False
         if name == "proxy_set":
-            if "enabled" not in arguments:
-                return {"error": "enabled is required"}, True
-            return proxy_set(bool(arguments["enabled"]),
-                             bool(arguments.get("restart_browser", True))), False
+            if "enabled" not in arguments and "cookie_sync" not in arguments:
+                return {"error": "enabled or cookie_sync is required"}, True
+            return proxy_set(
+                bool(arguments["enabled"]) if "enabled" in arguments else None,
+                bool(arguments.get("restart_browser", True)),
+                bool(arguments["cookie_sync"]) if "cookie_sync" in arguments else None,
+            ), False
         return {"error": f"unknown tool {name!r}"}, True
     except Exception as exc:  # noqa: BLE001 — see docstring
         return {"error": str(exc)}, True

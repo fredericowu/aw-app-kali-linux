@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+Fix: aw-app-proxy no longer writes cookies into Kali's Chromium by default.
+New flag `cookie_sync` (default off) next to `enabled` in
+`/config/aw-proxy/config.json`. When off, `aw-cdp-proxy` (:9223) answers 503
+to discovery and WebSocket upgrades, which is the single door every
+aw-app-proxy cookie write uses (sync, clear and the 15 s restore loop), and
+`chromium-aw` skips its one-shot `/restore-cookies`. Cause: the restore loop
+replays all persisted cookies with `Network.setCookie` every 15 s, which can
+overwrite a fresh sign-in made inside Kali. `proxy_set` takes `enabled`
+and/or `cookie_sync` and merges into the file (it used to rewrite only
+`enabled`); `proxy_status` reports `cookie_sync`; Settings has a second
+toggle. Reverses the "Kali receives synced cookies" feature below until the
+toggle is turned on.
+
 Fix: Kali is now published as a native multi-arch image (`linux/amd64` +
 `linux/arm64`). On an arm64 host (Apple-silicon Mac under AW Desktop) the
 amd64-only image ran under qemu-user, where Debian's `/usr/bin/chromium`
