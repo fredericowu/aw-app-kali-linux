@@ -213,7 +213,9 @@ def proxy_set(enabled: bool | None = None, restart_browser: bool = True,
     previous = _read_flag()
     _write_flag(enabled, cookie_sync)
     # Only a tunnel/MITM change needs a relaunch; cookie_sync is read live.
-    if restart_browser and enabled is not None and bool(enabled) != previous:
+    effective = _effective()
+    differs = effective is not None and effective != bool(enabled)
+    if restart_browser and enabled is not None and (bool(enabled) != previous or differs):
         _kill_profile_chromium()
     return proxy_status()
 
@@ -227,10 +229,13 @@ def handle_call(name: str, arguments: dict) -> tuple[dict, bool]:
         if name == "proxy_set":
             if "enabled" not in arguments and "cookie_sync" not in arguments:
                 return {"error": "enabled or cookie_sync is required"}, True
+            for key in ("enabled", "cookie_sync", "restart_browser"):
+                if key in arguments and not isinstance(arguments[key], bool):
+                    return {"error": f"{key} must be a boolean"}, True
             return proxy_set(
-                bool(arguments["enabled"]) if "enabled" in arguments else None,
-                bool(arguments.get("restart_browser", True)),
-                bool(arguments["cookie_sync"]) if "cookie_sync" in arguments else None,
+                arguments.get("enabled"),
+                arguments.get("restart_browser", True),
+                arguments.get("cookie_sync"),
             ), False
         return {"error": f"unknown tool {name!r}"}, True
     except Exception as exc:  # noqa: BLE001 — see docstring

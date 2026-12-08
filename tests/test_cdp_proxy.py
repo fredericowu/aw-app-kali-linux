@@ -99,6 +99,29 @@ async def _run() -> None:
         print("cookie_sync off -> 503 for discovery and WS upgrade: PASS")
         set_flag(True)
 
+        # An already-open WS relay is cut once the flag turns off.
+        async def _holding_chrome(reader, writer):
+            await reader.read(4096)
+            writer.write(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
+            await writer.drain()
+            await asyncio.sleep(30)
+
+        holder = await asyncio.start_server(_holding_chrome, "127.0.0.1", FAKE_CHROME_PORT + 2)
+        cdp_proxy.TARGET_PORT = FAKE_CHROME_PORT + 2
+        cdp_proxy.FLAG_RECHECK_SECONDS = 0.05
+        r3, w3 = await asyncio.open_connection("127.0.0.1", PROXY_PORT)
+        w3.write(b"GET /devtools/browser/abc HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\n"
+                 b"Connection: Upgrade\r\n\r\n" % EXTERNAL_HOST_PORT)
+        await w3.drain()
+        assert b"101" in await r3.read(4096)
+        set_flag(False)
+        assert await asyncio.wait_for(r3.read(4096), 2) == b"", "open relay must be closed"
+        w3.close()
+        holder.close()
+        cdp_proxy.TARGET_PORT = FAKE_CHROME_PORT
+        print("flag off cuts an already-open relay: PASS")
+        set_flag(True)
+
         reader, writer = await asyncio.open_connection("127.0.0.1", PROXY_PORT)
         writer.write(b"GET /json/version HTTP/1.1\r\nHost: %s\r\n\r\n" % EXTERNAL_HOST_PORT)
         await writer.drain()

@@ -32,6 +32,9 @@ EXTERNAL_HOST_PORT = os.environ.get("AW_CDP_EXTERNAL_HOST_PORT", "aw-app-kali-li
 FLAG_PATH = os.environ.get("AW_PROXY_FLAG_PATH", "/config/aw-proxy/config.json")
 
 
+FLAG_RECHECK_SECONDS = 0.5
+
+
 def _cookie_sync_enabled() -> bool:
     """Read per connection so a toggle applies at once. Missing, unreadable
     or corrupt file = closed."""
@@ -108,10 +111,22 @@ async def handle(client_reader, client_writer):
         if is_upgrade:
             # No response rewriting needed past the 101 handshake — just
             # splice the raw framed WS traffic both ways.
-            await asyncio.gather(
-                _pipe(client_reader, target_writer),
-                _pipe(target_reader, client_writer),
-            )
+            # An already-open relay (e.g. a restore pass mid-batch) must not
+            # outlive the flag: drop both sockets once cookie_sync turns off.
+            async def _watch_flag():
+                while _cookie_sync_enabled():
+                    await asyncio.sleep(FLAG_RECHECK_SECONDS)
+                client_writer.close()
+                target_writer.close()
+
+            watcher = asyncio.ensure_future(_watch_flag())
+            try:
+                await asyncio.gather(
+                    _pipe(client_reader, target_writer),
+                    _pipe(target_reader, client_writer),
+                )
+            finally:
+                watcher.cancel()
             return
 
         resp_head, resp_rest = await _read_head(target_reader)

@@ -240,3 +240,24 @@ def test_respond_writes_one_ndjson_line(capsys):
     assert out.endswith("\n")
     assert out.count("\n") == 1
     assert json.loads(out) == {"jsonrpc": "2.0", "id": "req-1", "result": {"ok": True}}
+
+
+def test_string_false_is_rejected_not_coerced_to_true(tmp_path, monkeypatch):
+    monkeypatch.setattr(server, "FLAG_PATH", str(tmp_path / "config.json"))
+    payload, is_error = server.handle_call("proxy_set", {"cookie_sync": "false"})
+    assert is_error is True and "boolean" in payload["error"]
+    assert server._read_flags()["cookie_sync"] is False
+
+
+def test_retry_proxy_set_restarts_a_browser_that_still_differs(tmp_path, monkeypatch):
+    monkeypatch.setattr(server, "FLAG_PATH", str(tmp_path / "config.json"))
+    kill = mock.Mock()
+    monkeypatch.setattr(server, "_kill_profile_chromium", kill)
+    monkeypatch.setattr(server, "_effective", lambda: False)  # running, unproxied
+    monkeypatch.setattr(server, "_proxy_probe", lambda: (False, False))
+    monkeypatch.setattr(server, "_mitm_ca_installed", lambda: False)
+
+    server.proxy_set(True, restart_browser=False)
+    kill.assert_not_called()
+    server.proxy_set(True)  # retry: flag already True, browser still differs
+    kill.assert_called_once()
