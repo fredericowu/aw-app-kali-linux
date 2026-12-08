@@ -17,12 +17,32 @@ own loopback directly. WebSocket upgrade requests get the same Host
 rewrite, then a raw bidirectional splice for the actual framed traffic.
 """
 import asyncio
+import json
 import os
 
 TARGET_HOST = "127.0.0.1"
 TARGET_PORT = 9222
 LISTEN_PORT = int(os.environ.get("AW_CDP_PROXY_PORT", "9223"))
 EXTERNAL_HOST_PORT = os.environ.get("AW_CDP_EXTERNAL_HOST_PORT", "aw-app-kali-linux:9223").encode()
+
+
+#: Same file kali_control writes. aw-app-proxy is the only consumer of this
+#: port and every cookie write it makes into Kali (sync, clear, the 15 s
+#: restore loop) goes through here, so this one gate is the cookie_sync flag.
+FLAG_PATH = os.environ.get("AW_PROXY_FLAG_PATH", "/config/aw-proxy/config.json")
+
+
+FLAG_RECHECK_SECONDS = 0.5
+
+
+def _cookie_sync_enabled() -> bool:
+    """Read per connection so a toggle applies at once. Missing, unreadable
+    or corrupt file = closed."""
+    try:
+        with open(FLAG_PATH, encoding="utf-8") as f:
+            return json.load(f).get("cookie_sync") is True
+    except (OSError, ValueError, AttributeError):
+        return False
 
 
 async def _read_head(reader):
@@ -73,6 +93,13 @@ async def handle(client_reader, client_writer):
         head, rest = await _read_head(client_reader)
         if head is None:
             return
+        if not _cookie_sync_enabled():
+            body = b"cookie_sync is off for this app\n"
+            client_writer.write(
+                b"HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/plain\r\n"
+                b"Content-Length: %d\r\nConnection: close\r\n\r\n%s" % (len(body), body))
+            await client_writer.drain()
+            return
         headers = head.split(b"\r\n")[1:]
         is_upgrade = any(h.lower().startswith(b"upgrade:") for h in headers)
         new_head = _rewrite_host_header(head)
@@ -84,10 +111,22 @@ async def handle(client_reader, client_writer):
         if is_upgrade:
             # No response rewriting needed past the 101 handshake — just
             # splice the raw framed WS traffic both ways.
-            await asyncio.gather(
-                _pipe(client_reader, target_writer),
-                _pipe(target_reader, client_writer),
-            )
+            # An already-open relay (e.g. a restore pass mid-batch) must not
+            # outlive the flag: drop both sockets once cookie_sync turns off.
+            async def _watch_flag():
+                while _cookie_sync_enabled():
+                    await asyncio.sleep(FLAG_RECHECK_SECONDS)
+                client_writer.close()
+                target_writer.close()
+
+            watcher = asyncio.ensure_future(_watch_flag())
+            try:
+                await asyncio.gather(
+                    _pipe(client_reader, target_writer),
+                    _pipe(target_reader, client_writer),
+                )
+            finally:
+                watcher.cancel()
             return
 
         resp_head, resp_rest = await _read_head(target_reader)

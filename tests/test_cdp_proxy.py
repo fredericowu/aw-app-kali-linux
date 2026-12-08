@@ -62,7 +62,24 @@ async def _run() -> None:
     os.environ["AW_CDP_PROXY_PORT"] = str(PROXY_PORT)
     os.environ["AW_CDP_EXTERNAL_HOST_PORT"] = EXTERNAL_HOST_PORT.decode()
     import cdp_proxy
+    import json
+    import tempfile
     cdp_proxy.TARGET_PORT = FAKE_CHROME_PORT
+    flag = os.path.join(tempfile.mkdtemp(), "config.json")
+    cdp_proxy.FLAG_PATH = flag
+
+    def set_flag(value):
+        with open(flag, "w") as f:
+            json.dump({"enabled": True, "cookie_sync": value}, f)
+
+    async def get(path, upgrade=False):
+        r, w = await asyncio.open_connection("127.0.0.1", PROXY_PORT)
+        extra = b"Upgrade: websocket\r\nConnection: Upgrade\r\n" if upgrade else b""
+        w.write(b"GET %s HTTP/1.1\r\nHost: %s\r\n%s\r\n" % (path, EXTERNAL_HOST_PORT, extra))
+        await w.drain()
+        data = await r.read(4096)
+        w.close()
+        return data
 
     fake_server = await asyncio.start_server(_fake_chrome, "127.0.0.1", FAKE_CHROME_PORT)
     proxy_server = await asyncio.start_server(cdp_proxy.handle, "0.0.0.0", PROXY_PORT)
@@ -70,6 +87,40 @@ async def _run() -> None:
         asyncio.create_task(fake_server.serve_forever())
         asyncio.create_task(proxy_server.serve_forever())
         await asyncio.sleep(0.1)
+
+        # cookie_sync off (missing file, false, or corrupt) = 503, never dials Chrome.
+        assert b"503" in await get(b"/json/list"), "missing file must be closed"
+        set_flag(False)
+        assert b"503" in await get(b"/json/list")
+        assert b"503" in await get(b"/devtools/browser/abc", upgrade=True)
+        with open(flag, "w") as f:
+            f.write("{not json")
+        assert b"503" in await get(b"/json/list")
+        print("cookie_sync off -> 503 for discovery and WS upgrade: PASS")
+        set_flag(True)
+
+        # An already-open WS relay is cut once the flag turns off.
+        async def _holding_chrome(reader, writer):
+            await reader.read(4096)
+            writer.write(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
+            await writer.drain()
+            await asyncio.sleep(30)
+
+        holder = await asyncio.start_server(_holding_chrome, "127.0.0.1", FAKE_CHROME_PORT + 2)
+        cdp_proxy.TARGET_PORT = FAKE_CHROME_PORT + 2
+        cdp_proxy.FLAG_RECHECK_SECONDS = 0.05
+        r3, w3 = await asyncio.open_connection("127.0.0.1", PROXY_PORT)
+        w3.write(b"GET /devtools/browser/abc HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\n"
+                 b"Connection: Upgrade\r\n\r\n" % EXTERNAL_HOST_PORT)
+        await w3.drain()
+        assert b"101" in await r3.read(4096)
+        set_flag(False)
+        assert await asyncio.wait_for(r3.read(4096), 2) == b"", "open relay must be closed"
+        w3.close()
+        holder.close()
+        cdp_proxy.TARGET_PORT = FAKE_CHROME_PORT
+        print("flag off cuts an already-open relay: PASS")
+        set_flag(True)
 
         reader, writer = await asyncio.open_connection("127.0.0.1", PROXY_PORT)
         writer.write(b"GET /json/version HTTP/1.1\r\nHost: %s\r\n\r\n" % EXTERNAL_HOST_PORT)

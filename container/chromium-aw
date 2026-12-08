@@ -38,8 +38,17 @@ esac
 # 15s before synced cookies actually land. Background a detached one-shot
 # that waits for THIS launch's CDP to come up, then triggers a re-push —
 # capped at ~30s and never allowed to fail the real launch below (same rule
-# as the MITM-trust steps further down), and unconditional (proxy toggle
-# on/off) since cookie delivery must work either way.
+# as the MITM-trust steps further down). Only when the cookie_sync flag is
+# on (default off): the cdp-proxy refuses aw-app-proxy otherwise anyway.
+cookie_sync=$(python3 -c "
+import json
+try:
+    with open('${FLAG_FILE}') as f:
+        print('1' if json.load(f).get('cookie_sync') is True else '0')
+except Exception:
+    print('0')
+" 2>/dev/null)
+if [ "${cookie_sync:-0}" = "1" ]; then
 (
     for _ in $(seq 1 30); do
         if curl -sf --max-time 1 "http://127.0.0.1:9222/json/list" >/dev/null 2>&1; then
@@ -50,6 +59,7 @@ esac
     done
 ) &
 disown
+fi
 
 enabled=$(python3 -c "
 import json

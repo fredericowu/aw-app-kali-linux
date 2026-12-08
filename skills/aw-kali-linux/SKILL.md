@@ -223,8 +223,8 @@ push reach this container's Chromium (mirrored on `:9223` via its own
 
 | Tool | What it does |
 |---|---|
-| `proxy_set(enabled, restart_browser=true)` | Flip the flag, persisted to `/config/aw-proxy/config.json` (survives container restart). By default also SIGTERMs the profile-matched Chromium (matched strictly on its `--user-data-dir`, never the KDE desktop's own browser) so `@playwright/mcp` relaunches it lazily on the next tool call with the new setting applied — no gateway reload, no container recreate. |
-| `proxy_status()` | `{enabled, effective, pending_browser_restart, proxy_reachable, mitm_ca, proxy_url}` — the persisted flag vs. what a currently-running browser actually has applied, whether aw-app-proxy answers at all, and MITM CA trust state (`installed` / `available` / `absent`). |
+| `proxy_set(enabled?, cookie_sync?, restart_browser=true)` | Set `enabled` (tunnel + MITM CA) and/or `cookie_sync` (default off: lets aw-app-proxy write cookies into Chrome; when off, `:9223` answers 503 and the browser keeps its own logins). Omitted keys are left as is. Flip the flag, persisted to `/config/aw-proxy/config.json` (survives container restart). By default also SIGTERMs the profile-matched Chromium (matched strictly on its `--user-data-dir`, never the KDE desktop's own browser) so `@playwright/mcp` relaunches it lazily on the next tool call with the new setting applied — no gateway reload, no container recreate. |
+| `proxy_status()` | `{enabled, cookie_sync, effective, pending_browser_restart, proxy_reachable, mitm_ca, proxy_url}` — the persisted flag vs. what a currently-running browser actually has applied, whether aw-app-proxy answers at all, and MITM CA trust state (`installed` / `available` / `absent`). |
 
 The Settings UI has the same switch (the `proxy` region in
 `windows/settings.json`), wired through the core
