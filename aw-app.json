@@ -29,7 +29,9 @@
       "PUID": "${data.uid}",
       "PGID": "${data.gid}",
       "TZ": "${config.timezone}",
-      "AW_KALI_MCP_CONFIG": "${config.mcp_gateway_config}"
+      "AW_KALI_MCP_CONFIG": "${config.mcp_gateway_config}",
+      "SELKIES_FRAME_ANCESTORS": "${config.frame_ancestors}",
+      "AW_APP_URL": "${app.url}"
     },
     "volumes": [
       {
@@ -55,6 +57,12 @@
         "target": "/custom-cont-init.d/10-unblock-selkies.sh",
         "mode": "ro",
         "reason": "bug:kali-linux-desktop-black-screen \u2014 the stock image's svc-selkies/run deadlocks forever on `until [ -f /defaults/pid ]; do sleep .5; done` because nothing in the image's boot chain ever creates /defaults/pid when PIXELFLUX_WAYLAND=true, so selkies/labwc never start and KasmVNC serves a permanent black screen. This single-file, package-relative mount lands the fix INSIDE the $AW_APP_DATA/custom-cont-init.d hook dir above without depending on that directory's (user-writable, empty-by-default) contents \u2014 a fresh install gets the fix immediately, not only after someone manually drops a script into their own app data."
+      },
+      {
+        "source": "custom-cont-init.d/20-frame-ancestors.sh",
+        "target": "/custom-cont-init.d/20-frame-ancestors.sh",
+        "mode": "ro",
+        "reason": "Derives Selkies' CSP frame-ancestors default from this workspace's own UI origin (AW_APP_URL minus the app prefix) when the frame_ancestors config is empty, so the Kali window can be iframed by this workspace and by no other workspace."
       },
       {
         "source": "$AW_WORKSPACE_REPOS",
@@ -119,6 +127,11 @@
         "default": "America/New_York",
         "title": "Timezone",
         "description": "IANA timezone for the desktop session (e.g. America/Sao_Paulo). Changing it recreates the container."
+      },
+      "frame_ancestors": {
+        "type": "string",
+        "title": "Embedding origins (frame-ancestors)",
+        "description": "Optional. Comma-separated pages allowed to embed this desktop in an iframe, passed to Selkies as SELKIES_FRAME_ANCESTORS (the CSP frame-ancestors directive). Leave empty (default) to allow only this workspace's own UI origin plus the desktop itself, derived at boot from the app URL. Set it to add other trusted portals, e.g. 'self',https://my.workspace.example.com. Changing it recreates the container."
       },
       "mcp_gateway_config": {
         "type": "string",

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+Fix: the Kali window no longer shows "refused to connect" inside the
+workspace UI. Selkies (:3500) sends `content-security-policy: frame-ancestors
+'self'` by default, which blocks the workspace page (a different origin from
+`kali-linux.app.<slug>...`) from embedding it. Selkies has a real knob for
+this (`--frame-ancestors` / `SELKIES_FRAME_ANCESTORS`); the manifest now sets
+it from a new optional `frame_ancestors` config field. Left empty, boot
+script `20-frame-ancestors.sh` derives `'self'` plus this workspace's own UI
+origin from the app URL, so no other workspace under the same base domain can
+embed the desktop.
+
 Fix: aw-app-proxy no longer writes cookies into Kali's Chromium by default.
 New flag `cookie_sync` (default off) next to `enabled` in
 `/config/aw-proxy/config.json`. When off, `aw-cdp-proxy` (:9223) answers 503
